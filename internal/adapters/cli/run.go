@@ -15,6 +15,8 @@ type sessionService interface {
 	CreateSession(ctx context.Context, input session.CreateSessionInput) (session.CreateSessionResult, error)
 	GetSession(ctx context.Context, sessionID string) (session.GetSessionResult, error)
 	ListSessions(ctx context.Context) (session.ListSessionsResult, error)
+	StartSession(ctx context.Context, sessionID string) (session.StartSessionResult, error)
+	AdvancePhase(ctx context.Context, sessionID string) (session.AdvancePhaseResult, error)
 }
 
 func Run(ctx context.Context, args []string, out io.Writer, service sessionService) error {
@@ -30,6 +32,10 @@ func Run(ctx context.Context, args []string, out io.Writer, service sessionServi
 		return runShow(ctx, args[1:], out, service)
 	case "list":
 		return runList(ctx, out, service)
+	case "start":
+		return runStart(ctx, args[1:], out, service)
+	case "advance":
+		return runAdvance(ctx, args[1:], out, service)
 	case "help", "-h", "--help":
 		printUsage(out)
 		return nil
@@ -130,6 +136,57 @@ func runShow(ctx context.Context, args []string, out io.Writer, service sessionS
 	return nil
 }
 
+func runStart(ctx context.Context, args []string, out io.Writer, service sessionService) error {
+	sessionID, err := parseSessionIDFlag("start", args)
+	if err != nil {
+		return err
+	}
+
+	result, err := service.StartSession(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+
+	fmt.Fprintf(out, "Started session %s\n", result.Session.ID)
+	fmt.Fprintf(out, "Status: %s\n", result.Session.Status)
+	fmt.Fprintf(out, "Round: %d\n", result.Session.Turn.Round)
+	fmt.Fprintf(out, "Phase: %s\n", result.Session.Turn.CurrentPhase)
+	return nil
+}
+
+func runAdvance(ctx context.Context, args []string, out io.Writer, service sessionService) error {
+	sessionID, err := parseSessionIDFlag("advance", args)
+	if err != nil {
+		return err
+	}
+
+	result, err := service.AdvancePhase(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+
+	fmt.Fprintf(out, "Advanced session %s\n", result.Session.ID)
+	fmt.Fprintf(out, "Round: %d\n", result.Session.Turn.Round)
+	fmt.Fprintf(out, "Phase: %s\n", result.Session.Turn.CurrentPhase)
+	return nil
+}
+
+func parseSessionIDFlag(command string, args []string) (string, error) {
+	fs := flag.NewFlagSet(command, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+
+	sessionID := fs.String("id", "", "session id")
+	if err := fs.Parse(args); err != nil {
+		return "", err
+	}
+
+	if strings.TrimSpace(*sessionID) == "" {
+		return "", fmt.Errorf("%s requires -id", command)
+	}
+
+	return *sessionID, nil
+}
+
 func parseInvestigatorNames(raw string) []string {
 	if strings.TrimSpace(raw) == "" {
 		return nil
@@ -154,6 +211,8 @@ func printUsage(out io.Writer) {
 	fmt.Fprintln(out, "  new  -ancient-one base/azathoth -investigators \"Amanda Sharpe,Joe Diamond\"")
 	fmt.Fprintln(out, "  show -id <session-id>")
 	fmt.Fprintln(out, "  list")
+	fmt.Fprintln(out, "  start -id <session-id>")
+	fmt.Fprintln(out, "  advance -id <session-id>")
 }
 
 func firstNonEmpty(values ...string) string {

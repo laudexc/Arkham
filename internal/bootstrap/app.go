@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/laudexc/Arkham/internal/adapters/filesystem"
 	"github.com/laudexc/Arkham/internal/adapters/memory"
 	"github.com/laudexc/Arkham/internal/adapters/postgres"
 	"github.com/laudexc/Arkham/internal/app/session"
@@ -32,6 +33,13 @@ func openSessionRepository(ctx context.Context, cfg config.Config) (ports.Sessio
 	switch cfg.Storage.Driver {
 	case "memory":
 		return memory.NewSessionRepository(), func() error { return nil }, nil
+	case "files":
+		repository, err := filesystem.NewSessionRepository(cfg.Storage.Files.Dir)
+		if err != nil {
+			return nil, nil, err
+		}
+
+		return repository, func() error { return nil }, nil
 	case "postgres":
 		repository, err := postgres.OpenSessionRepository(ctx, postgres.OpenConfig{
 			DSN:         cfg.Storage.Postgres.DSN,

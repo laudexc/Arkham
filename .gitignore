@@ -1,6 +1,7 @@
 .idea/
-.vscode
-.zed
+.vscode/
+.zed/
+.agents/
 .gocache
 
 # Local environment
@@ -12,9 +13,16 @@
 *.test
 *.out
 coverage.*
+.coverprofile
+coverage/
+bin/
 
 # Logs and temp files
 *.log
 tmp/
 temp/
 /dist/
+
+# Local runtime state
+node_modules/
+saves/*.json

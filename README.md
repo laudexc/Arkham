@@ -503,6 +503,31 @@ Application-слой знает, **какую** доменную операци�
 5. Реализовать setup новой партии и первый минимальный CLI flow.
 6. После этого идти в фазы, действия и skill tests.
 
+## Docker Compose
+
+Для локального запуска всего веб-стека теперь достаточно:
+
+```bash
+docker compose up --build
+```
+
+Что поднимается:
+
+- `postgres` на `localhost:5432`;
+- `arkham-server` на `http://localhost:8081`.
+
+Сервер внутри compose запускается с:
+
+- `ARKHAM_STORAGE_DRIVER=postgres`;
+- `ARKHAM_POSTGRES_DSN=postgres://arkham:arkham@postgres:5432/arkham?sslmode=disable`;
+- `ARKHAM_SERVER_HOST=0.0.0.0`.
+
+Для остановки:
+
+```bash
+docker compose down
+```
+
 ## Итог
 
 Этот `README` является стартовым контрактом проекта:

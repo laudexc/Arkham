@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Журнал партии Arkham</title>
+  <link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <p class="eyebrow">Помощник для живой партии</p>
+        <h1>Журнал стола Arkham</h1>
+        <p class="muted">Фиксируйте события за физическим столом, чтобы не терять нить партии.</p>
+      </div>
+
+      <section class="panel">
+        <div class="panel-header">
+          <h2>Создать сессию</h2>
+        </div>
+        <form id="create-session-form" class="stack">
+          <label>
+            <span>ID Древнего</span>
+            <input name="ancientOneId" placeholder="base/azathoth">
+          </label>
+          <label>
+            <span>Сыщики</span>
+            <textarea name="investigators" rows="3" placeholder="Amanda Sharpe, Joe Diamond"></textarea>
+          </label>
+          <button type="submit">Создать стол</button>
+        </form>
+      </section>
+
+      <section class="panel grow">
+        <div class="panel-header">
+          <h2>Сохраненные сессии</h2>
+          <button id="refresh-sessions" class="ghost" type="button">Обновить</button>
+        </div>
+        <div id="session-list" class="session-list"></div>
+      </section>
+    </aside>
+
+    <main class="content">
+      <section id="empty-state" class="empty-state">
+        <p class="eyebrow">Стол не выбран</p>
+        <h2>Выберите существующую сессию или создайте новую.</h2>
+        <p class="muted">После выбора эта страница станет живым журналом перемещений, добора карт, заметок и изменений ресурсов.</p>
+      </section>
+
+      <div id="session-view" class="hidden">
+        <section class="hero panel">
+          <div>
+            <p class="eyebrow" id="session-status">Статус</p>
+            <h2 id="session-title">Сессия</h2>
+            <p class="muted" id="session-subtitle"></p>
+          </div>
+          <div class="hero-actions">
+            <button id="start-session" type="button">Начать сессию</button>
+            <button id="advance-phase" type="button" class="secondary">Следующая фаза</button>
+          </div>
+        </section>
+
+        <section class="stats-grid">
+          <article class="panel stat-card">
+            <span class="stat-label">Текущая фаза</span>
+            <strong id="current-phase"></strong>
+          </article>
+          <article class="panel stat-card">
+            <span class="stat-label">Раунд</span>
+            <strong id="current-round"></strong>
+          </article>
+          <article class="panel stat-card">
+            <span class="stat-label">Ужас</span>
+            <strong id="terror-level"></strong>
+          </article>
+          <article class="panel stat-card">
+            <span class="stat-label">Записей в логе</span>
+            <strong id="action-count"></strong>
+          </article>
+        </section>
+
+        <section class="two-column">
+          <div class="column">
+            <section class="panel">
+              <div class="panel-header">
+                <h2>Сыщики</h2>
+              </div>
+              <div id="investigator-cards" class="investigator-grid"></div>
+            </section>
+
+            <section class="panel">
+              <div class="panel-header">
+                <h2>Быстрые действия</h2>
+              </div>
+              <div class="forms-grid">
+                <form id="note-form" class="stack card-form">
+                  <h3>Добавить заметку</h3>
+                  <label>
+                    <span>Сыщик</span>
+                    <select name="investigatorId"></select>
+                  </label>
+                  <label>
+                    <span>Текст</span>
+                    <textarea name="text" rows="3" placeholder="Монстр появился на кладбище"></textarea>
+                  </label>
+                  <button type="submit">Сохранить заметку</button>
+                </form>
+
+                <form id="move-form" class="stack card-form">
+                  <h3>Переместить сыщика</h3>
+                  <label>
+                    <span>Сыщик</span>
+                    <select name="investigatorId"></select>
+                  </label>
+                  <label>
+                    <span>ID локации</span>
+                    <input name="locationId" placeholder="merchant-district">
+                  </label>
+                  <label>
+                    <span>Заметка</span>
+                    <input name="note" placeholder="Перемещен после уличного контакта">
+                  </label>
+                  <button type="submit">Записать перемещение</button>
+                </form>
+
+                <form id="adjust-form" class="stack card-form">
+                  <h3>Изменить параметры</h3>
+                  <label>
+                    <span>Сыщик</span>
+                    <select name="investigatorId"></select>
+                  </label>
+                  <div class="mini-grid">
+                    <label><span>Выносливость</span><input name="staminaDelta" type="number" value="0"></label>
+                    <label><span>Рассудок</span><input name="sanityDelta" type="number" value="0"></label>
+                    <label><span>Доллары</span><input name="dollarsDelta" type="number" value="0"></label>
+                    <label><span>Улики</span><input name="clueTokensDelta" type="number" value="0"></label>
+                    <label><span>Фокус</span><input name="focusPointsDelta" type="number" value="0"></label>
+                    <label><span>Очки движения</span><input name="movementPointsDelta" type="number" value="0"></label>
+                  </div>
+                  <label>
+                    <span>Заметка</span>
+                    <input name="note" placeholder="Потратил улики, получил деньги, потерял выносливость">
+                  </label>
+                  <button type="submit">Применить изменения</button>
+                </form>
+
+                <form id="draw-form" class="stack card-form">
+                  <h3>Записать добор карты</h3>
+                  <label>
+                    <span>Сыщик</span>
+                    <select name="investigatorId"></select>
+                  </label>
+                  <label>
+                    <span>Колода</span>
+                    <input name="deck" placeholder="common-items">
+                  </label>
+                  <label>
+                    <span>Название карты</span>
+                    <input name="cardName" placeholder=".38 Revolver">
+                  </label>
+                  <label>
+                    <span>Заметка</span>
+                    <input name="note" placeholder="Куплено в магазине / получено из врат">
+                  </label>
+                  <button type="submit">Сохранить добор</button>
+                </form>
+              </div>
+            </section>
+          </div>
+
+          <div class="column">
+            <section class="panel">
+              <div class="panel-header">
+                <h2>Журнал действий</h2>
+              </div>
+              <div id="action-log" class="action-log"></div>
+            </section>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/assets/app.js" defer></script>
+</body>
+</html>
