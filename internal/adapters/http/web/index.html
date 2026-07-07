@@ -215,7 +215,31 @@
                 <div class="panel-header">
                   <h2>Фокус стола</h2>
                 </div>
-                <div id="play-summary" class="stack"></div>
+                <div class="stack">
+                  <div id="play-summary" class="stack"></div>
+                  <form id="board-state-form" class="stack card-form">
+                    <h3>Состояние стола</h3>
+                    <div class="mini-grid">
+                      <label>
+                        <span>Рок</span>
+                        <input name="doom" type="number" min="0" value="0">
+                      </label>
+                      <label>
+                        <span>Уровень ужаса</span>
+                        <input name="terrorLevel" type="number" min="0" value="0">
+                      </label>
+                    </div>
+                    <label>
+                      <span>Первый игрок</span>
+                      <select name="firstPlayerInvestigatorId"></select>
+                    </label>
+                    <label class="check-row">
+                      <input name="awakened" type="checkbox">
+                      <span>Древний пробудился</span>
+                    </label>
+                    <button type="submit">Сохранить состояние</button>
+                  </form>
+                </div>
               </section>
             </div>
           </section>

@@ -25,6 +25,7 @@ type sessionService interface {
 	AdjustInvestigator(ctx context.Context, input session.AdjustInvestigatorInput) (session.AdjustInvestigatorResult, error)
 	RecordCardDraw(ctx context.Context, input session.RecordCardDrawInput) (session.RecordCardDrawResult, error)
 	UpdateInvestigatorProfile(ctx context.Context, input session.UpdateInvestigatorProfileInput) (session.UpdateInvestigatorProfileResult, error)
+	UpdateTableState(ctx context.Context, input session.UpdateTableStateInput) (session.UpdateTableStateResult, error)
 	UpdateActionDetails(ctx context.Context, input session.UpdateActionDetailsInput) (session.UpdateActionDetailsResult, error)
 	DeleteAction(ctx context.Context, input session.DeleteActionInput) (session.DeleteActionResult, error)
 }
@@ -100,6 +101,13 @@ type updateActionRequest struct {
 	Details string `json:"details"`
 }
 
+type updateTableStateRequest struct {
+	Doom                      int    `json:"doom"`
+	Awakened                  bool   `json:"awakened"`
+	TerrorLevel               int    `json:"terror_level"`
+	FirstPlayerInvestigatorID string `json:"first_player_investigator_id"`
+}
+
 const invalidJSONMessage = "Некорректные данные запроса"
 
 func NewServer(logger *zap.Logger, service sessionService) http.Handler {
@@ -127,6 +135,7 @@ func NewServer(logger *zap.Logger, service sessionService) http.Handler {
 	router.POST("/api/v1/sessions/:id/adjust", server.adjustInvestigator)
 	router.POST("/api/v1/sessions/:id/draw", server.recordCardDraw)
 	router.PUT("/api/v1/sessions/:id/investigators/:investigatorId/profile", server.updateInvestigatorProfile)
+	router.PUT("/api/v1/sessions/:id/table-state", server.updateTableState)
 	router.PATCH("/api/v1/sessions/:id/actions/:actionId", server.updateActionDetails)
 	router.DELETE("/api/v1/sessions/:id/actions/:actionId", server.deleteAction)
 
@@ -348,6 +357,28 @@ func (s *Server) updateInvestigatorProfile(c *gin.Context) {
 		LocationID:         req.LocationID,
 		Delayed:            req.Delayed,
 		LostInTimeAndSpace: req.LostInTimeAndSpace,
+	})
+	if err != nil {
+		s.respondError(c, err)
+		return
+	}
+
+	c.JSON(http.StatusOK, result.Session)
+}
+
+func (s *Server) updateTableState(c *gin.Context) {
+	var req updateTableStateRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, errorResponse{Error: invalidJSONMessage})
+		return
+	}
+
+	result, err := s.service.UpdateTableState(c.Request.Context(), session.UpdateTableStateInput{
+		SessionID:                 c.Param("id"),
+		Doom:                      req.Doom,
+		Awakened:                  req.Awakened,
+		TerrorLevel:               req.TerrorLevel,
+		FirstPlayerInvestigatorID: req.FirstPlayerInvestigatorID,
 	})
 	if err != nil {
 		s.respondError(c, err)

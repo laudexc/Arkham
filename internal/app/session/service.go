@@ -123,6 +123,18 @@ type UpdateInvestigatorProfileResult struct {
 	Session game.GameSession
 }
 
+type UpdateTableStateInput struct {
+	SessionID                 string
+	Doom                      int
+	Awakened                  bool
+	TerrorLevel               int
+	FirstPlayerInvestigatorID string
+}
+
+type UpdateTableStateResult struct {
+	Session game.GameSession
+}
+
 type UpdateActionDetailsInput struct {
 	SessionID string
 	ActionID  string
@@ -389,6 +401,29 @@ func (s *Service) UpdateInvestigatorProfile(ctx context.Context, input UpdateInv
 	}
 
 	return UpdateInvestigatorProfileResult{Session: gameSession}, nil
+}
+
+func (s *Service) UpdateTableState(ctx context.Context, input UpdateTableStateInput) (UpdateTableStateResult, error) {
+	gameSession, err := s.loadSession(ctx, input.SessionID)
+	if err != nil {
+		return UpdateTableStateResult{}, err
+	}
+
+	gameSession, err = gameSession.UpdateTableState(s.now(), game.TableStateUpdate{
+		Doom:                      input.Doom,
+		Awakened:                  input.Awakened,
+		TerrorLevel:               input.TerrorLevel,
+		FirstPlayerInvestigatorID: input.FirstPlayerInvestigatorID,
+	})
+	if err != nil {
+		return UpdateTableStateResult{}, err
+	}
+
+	if err := s.repository.Save(ctx, gameSession); err != nil {
+		return UpdateTableStateResult{}, err
+	}
+
+	return UpdateTableStateResult{Session: gameSession}, nil
 }
 
 func (s *Service) UpdateActionDetails(ctx context.Context, input UpdateActionDetailsInput) (UpdateActionDetailsResult, error) {

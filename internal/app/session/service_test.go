@@ -301,6 +301,42 @@ func TestRenameUpdateProfileAndManageHistory(t *testing.T) {
 	require.Empty(t, reloaded.Session.ActionLog)
 }
 
+func TestUpdateTableStatePersistsBoardAndTurnControls(t *testing.T) {
+	repo := memory.NewSessionRepository()
+	service := NewService(repo)
+
+	baseTime := time.Date(2026, time.July, 7, 10, 0, 0, 0, time.UTC)
+	service.now = func() time.Time { return baseTime }
+	service.newID = func() (string, error) { return "session-1", nil }
+
+	created, err := service.CreateSession(context.Background(), CreateSessionInput{
+		InvestigatorNames: []string{"Amanda Sharpe", "Joe Diamond"},
+	})
+	require.NoError(t, err)
+
+	service.now = func() time.Time { return baseTime.Add(time.Minute) }
+	updated, err := service.UpdateTableState(context.Background(), UpdateTableStateInput{
+		SessionID:                 created.Session.ID,
+		Doom:                      6,
+		Awakened:                  true,
+		TerrorLevel:               3,
+		FirstPlayerInvestigatorID: created.Session.Investigators[1].ID,
+	})
+	require.NoError(t, err)
+	require.Equal(t, 6, updated.Session.AncientOne.Doom)
+	require.True(t, updated.Session.AncientOne.Awakened)
+	require.Equal(t, 3, updated.Session.Board.TerrorLevel)
+	require.Equal(t, created.Session.Investigators[1].ID, updated.Session.Turn.FirstPlayerInvestigatorID)
+	require.Equal(t, game.ActionTableStateUpdated, updated.Session.ActionLog[0].Type)
+	require.Equal(t, "Joe Diamond", updated.Session.ActionLog[0].Metadata["first_player_name"])
+
+	reloaded, err := service.GetSession(context.Background(), created.Session.ID)
+	require.NoError(t, err)
+	require.Equal(t, updated.Session.AncientOne.Doom, reloaded.Session.AncientOne.Doom)
+	require.Equal(t, updated.Session.Board.TerrorLevel, reloaded.Session.Board.TerrorLevel)
+	require.Equal(t, updated.Session.Turn.FirstPlayerInvestigatorID, reloaded.Session.Turn.FirstPlayerInvestigatorID)
+}
+
 func TestDeleteSessionRemovesItFromRepository(t *testing.T) {
 	repo := memory.NewSessionRepository()
 	service := NewService(repo)

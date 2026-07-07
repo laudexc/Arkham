@@ -47,6 +47,7 @@ const (
 	ActionSessionCreated     SessionActionType = "session_created"
 	ActionSessionStarted     SessionActionType = "session_started"
 	ActionSessionRenamed     SessionActionType = "session_renamed"
+	ActionTableStateUpdated  SessionActionType = "table_state_updated"
 	ActionPhaseAdvanced      SessionActionType = "phase_advanced"
 	ActionInvestigatorMoved  SessionActionType = "investigator_moved"
 	ActionInvestigatorAdjust SessionActionType = "investigator_adjusted"
@@ -115,6 +116,13 @@ type InvestigatorProfile struct {
 	LocationID         string
 	Delayed            bool
 	LostInTimeAndSpace bool
+}
+
+type TableStateUpdate struct {
+	Doom                      int
+	Awakened                  bool
+	TerrorLevel               int
+	FirstPlayerInvestigatorID string
 }
 
 type GameSession struct {
@@ -401,6 +409,32 @@ func (s GameSession) UpdateInvestigatorProfile(now time.Time, profile Investigat
 	investigator.SetupProfileResolved = profileResolved(*investigator)
 
 	s.UpdatedAt = now.UTC()
+	return s, nil
+}
+
+func (s GameSession) UpdateTableState(now time.Time, update TableStateUpdate) (GameSession, error) {
+	firstPlayerID := strings.TrimSpace(update.FirstPlayerInvestigatorID)
+	if firstPlayerID == "" {
+		return GameSession{}, errors.New("нужен идентификатор первого игрока")
+	}
+
+	firstPlayer, err := s.investigatorByID(firstPlayerID)
+	if err != nil {
+		return GameSession{}, err
+	}
+
+	s.AncientOne.Doom = applyFloorValue(update.Doom)
+	s.AncientOne.Awakened = update.Awakened
+	s.Board.TerrorLevel = applyFloorValue(update.TerrorLevel)
+	s.Turn.FirstPlayerInvestigatorID = firstPlayer.ID
+	s.UpdatedAt = now.UTC()
+	s.appendAction(now, ActionTableStateUpdated, "Состояние стола обновлено", "", nil, map[string]string{
+		"doom":                         fmt.Sprintf("%d", s.AncientOne.Doom),
+		"awakened":                     fmt.Sprintf("%t", s.AncientOne.Awakened),
+		"terror_level":                 fmt.Sprintf("%d", s.Board.TerrorLevel),
+		"first_player_investigator_id": firstPlayer.ID,
+		"first_player_name":            firstPlayer.Name,
+	})
 	return s, nil
 }
 

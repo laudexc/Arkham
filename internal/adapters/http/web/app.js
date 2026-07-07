@@ -29,6 +29,7 @@ const elements = {
   moveForm: document.getElementById("move-form"),
   adjustForm: document.getElementById("adjust-form"),
   drawForm: document.getElementById("draw-form"),
+  boardStateForm: document.getElementById("board-state-form"),
   refreshSessions: document.getElementById("refresh-sessions"),
   tabs: document.getElementById("session-tabs"),
   sessionMenu: document.getElementById("session-menu"),
@@ -157,6 +158,27 @@ function wireEvents() {
       card_name: valueOf(event.currentTarget, "cardName"),
       note: valueOf(event.currentTarget, "note"),
     });
+  });
+
+  elements.boardStateForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!state.selectedSessionId) {
+      return;
+    }
+
+    state.session = await api(`/api/v1/sessions/${state.selectedSessionId}/table-state`, {
+      method: "PUT",
+      body: JSON.stringify({
+        doom: numberOf(event.currentTarget, "doom"),
+        awakened: checkedOf(event.currentTarget, "awakened"),
+        terror_level: numberOf(event.currentTarget, "terrorLevel"),
+        first_player_investigator_id: valueOf(event.currentTarget, "firstPlayerInvestigatorId"),
+      }),
+    });
+
+    toast("Состояние стола сохранено");
+    renderSession();
+    await loadSessions(state.selectedSessionId);
   });
 
   elements.profileForm.addEventListener("submit", async (event) => {
@@ -349,6 +371,7 @@ function renderSession() {
   renderActionLog(actionLog);
   renderActionPreview(actionLog.slice(0, 4));
   populateInvestigatorSelects(session.investigators);
+  populateBoardStateForm(session);
 }
 
 function renderTabs() {
@@ -441,6 +464,9 @@ function renderPlaySummary(session) {
     `Статус: ${prettyStatus(session.status)}`,
     `Фаза: ${prettyPhase(session.turn.current_phase)}`,
     `Древний: ${session.ancient_one.name}`,
+    `Рок: ${session.ancient_one.doom}${session.ancient_one.awakened ? " / пробужден" : ""}`,
+    `Уровень ужаса: ${session.board.terror_level}`,
+    `Первый игрок: ${firstPlayerName(session)}`,
     `Записей в истории: ${(session.action_log || []).length}`,
   ];
 
@@ -518,6 +544,18 @@ function populateInvestigatorSelects(investigators) {
       select.value = current;
     }
   });
+}
+
+function populateBoardStateForm(session) {
+  const firstPlayerSelect = elements.boardStateForm.elements.namedItem("firstPlayerInvestigatorId");
+  firstPlayerSelect.innerHTML = session.investigators
+    .map((investigator) => `<option value="${escapeHtml(investigator.id)}">${escapeHtml(investigator.name)}</option>`)
+    .join("");
+
+  firstPlayerSelect.value = session.turn.first_player_investigator_id || session.investigators[0]?.id || "";
+  elements.boardStateForm.elements.namedItem("doom").value = String(session.ancient_one.doom ?? 0);
+  elements.boardStateForm.elements.namedItem("terrorLevel").value = String(session.board.terror_level ?? 0);
+  elements.boardStateForm.elements.namedItem("awakened").checked = Boolean(session.ancient_one.awakened);
 }
 
 function setSelectDefaults() {
@@ -762,7 +800,7 @@ function bossReminders(session) {
   if (session.ancient_one.awakened) {
     reminders.push("Древний пробудился, значит стол уже должен быть в режиме финальной битвы.");
   } else {
-    reminders.push(`Текущий рок отслеживается здесь: ${session.ancient_one.doom}. Обновляйте его вручную, если партия двигает трек рока.`);
+    reminders.push(`Текущий рок: ${session.ancient_one.doom}. Держите его синхронным с физическим полем через блок "Состояние стола".`);
   }
 
   if (session.turn.current_phase === "mythos") {
@@ -839,6 +877,23 @@ function actionDescription(action) {
     }
     if (drawBits.length > 0) {
       parts.push(drawBits.join(" / "));
+    }
+  } else if (action.type === "table_state_updated") {
+    const stateBits = [];
+    if (metadata.doom !== undefined) {
+      stateBits.push(`Рок: ${metadata.doom}`);
+    }
+    if (metadata.terror_level !== undefined) {
+      stateBits.push(`Ужас: ${metadata.terror_level}`);
+    }
+    if (metadata.first_player_name) {
+      stateBits.push(`Первый игрок: ${metadata.first_player_name}`);
+    }
+    if (metadata.awakened === "true") {
+      stateBits.push("Древний пробудился");
+    }
+    if (stateBits.length > 0) {
+      parts.push(stateBits.join(" / "));
     }
   }
 
