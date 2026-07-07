@@ -25,6 +25,6 @@ func (p Phase) Next() (Phase, bool, error) {
 	case PhaseMythos:
 		return PhaseUpkeep, true, nil
 	default:
-		return "", false, fmt.Errorf("unsupported phase %q", p)
+		return "", false, fmt.Errorf("неподдерживаемая фаза %q", p)
 	}
 }

@@ -15,10 +15,12 @@ import (
 var ErrSessionNotFound = ports.ErrSessionNotFound
 var ErrSessionAlreadyStarted = game.ErrSessionAlreadyStarted
 var ErrSessionNotStarted = game.ErrSessionNotStarted
+var ErrActionNotFound = game.ErrActionNotFound
 
 const defaultAncientOneID = "base/azathoth"
 
 type CreateSessionInput struct {
+	Name              string
 	AncientOneID      string
 	InvestigatorNames []string
 }
@@ -36,6 +38,15 @@ type StartSessionResult struct {
 }
 
 type AdvancePhaseResult struct {
+	Session game.GameSession
+}
+
+type RenameSessionInput struct {
+	SessionID string
+	Name      string
+}
+
+type RenameSessionResult struct {
 	Session game.GameSession
 }
 
@@ -88,6 +99,53 @@ type RecordCardDrawResult struct {
 	Session game.GameSession
 }
 
+type UpdateInvestigatorProfileInput struct {
+	SessionID          string
+	InvestigatorID     string
+	Name               string
+	Role               string
+	Passive            string
+	HomeLocationID     string
+	MaxStamina         int
+	Stamina            int
+	MaxSanity          int
+	Sanity             int
+	Dollars            int
+	ClueTokens         int
+	FocusPoints        int
+	MovementPoints     int
+	LocationID         string
+	Delayed            bool
+	LostInTimeAndSpace bool
+}
+
+type UpdateInvestigatorProfileResult struct {
+	Session game.GameSession
+}
+
+type UpdateActionDetailsInput struct {
+	SessionID string
+	ActionID  string
+	Details   string
+}
+
+type UpdateActionDetailsResult struct {
+	Session game.GameSession
+}
+
+type DeleteActionInput struct {
+	SessionID string
+	ActionID  string
+}
+
+type DeleteActionResult struct {
+	Session game.GameSession
+}
+
+type ClearSessionHistoryResult struct{}
+
+type DeleteSessionResult struct{}
+
 type ListSessionsResult struct {
 	Sessions []game.GameSession
 }
@@ -128,6 +186,7 @@ func (s *Service) CreateSession(ctx context.Context, input CreateSessionInput) (
 
 	gameSession, err := game.NewGameSession(game.NewGameSessionInput{
 		ID:                sessionID,
+		Name:              input.Name,
 		AncientOneID:      ancientOneID,
 		AncientOneName:    ancientOneName,
 		InvestigatorNames: input.InvestigatorNames,
@@ -142,6 +201,24 @@ func (s *Service) CreateSession(ctx context.Context, input CreateSessionInput) (
 	}
 
 	return CreateSessionResult{Session: gameSession}, nil
+}
+
+func (s *Service) RenameSession(ctx context.Context, input RenameSessionInput) (RenameSessionResult, error) {
+	gameSession, err := s.loadSession(ctx, input.SessionID)
+	if err != nil {
+		return RenameSessionResult{}, err
+	}
+
+	gameSession, err = gameSession.Rename(s.now(), input.Name)
+	if err != nil {
+		return RenameSessionResult{}, err
+	}
+
+	if err := s.repository.Save(ctx, gameSession); err != nil {
+		return RenameSessionResult{}, err
+	}
+
+	return RenameSessionResult{Session: gameSession}, nil
 }
 
 func (s *Service) GetSession(ctx context.Context, sessionID string) (GetSessionResult, error) {
@@ -277,6 +354,103 @@ func (s *Service) RecordCardDraw(ctx context.Context, input RecordCardDrawInput)
 	}
 
 	return RecordCardDrawResult{Session: gameSession}, nil
+}
+
+func (s *Service) UpdateInvestigatorProfile(ctx context.Context, input UpdateInvestigatorProfileInput) (UpdateInvestigatorProfileResult, error) {
+	gameSession, err := s.loadSession(ctx, input.SessionID)
+	if err != nil {
+		return UpdateInvestigatorProfileResult{}, err
+	}
+
+	gameSession, err = gameSession.UpdateInvestigatorProfile(s.now(), game.InvestigatorProfile{
+		InvestigatorID:     input.InvestigatorID,
+		Name:               input.Name,
+		Role:               input.Role,
+		Passive:            input.Passive,
+		HomeLocationID:     input.HomeLocationID,
+		MaxStamina:         input.MaxStamina,
+		Stamina:            input.Stamina,
+		MaxSanity:          input.MaxSanity,
+		Sanity:             input.Sanity,
+		Dollars:            input.Dollars,
+		ClueTokens:         input.ClueTokens,
+		FocusPoints:        input.FocusPoints,
+		MovementPoints:     input.MovementPoints,
+		LocationID:         input.LocationID,
+		Delayed:            input.Delayed,
+		LostInTimeAndSpace: input.LostInTimeAndSpace,
+	})
+	if err != nil {
+		return UpdateInvestigatorProfileResult{}, err
+	}
+
+	if err := s.repository.Save(ctx, gameSession); err != nil {
+		return UpdateInvestigatorProfileResult{}, err
+	}
+
+	return UpdateInvestigatorProfileResult{Session: gameSession}, nil
+}
+
+func (s *Service) UpdateActionDetails(ctx context.Context, input UpdateActionDetailsInput) (UpdateActionDetailsResult, error) {
+	gameSession, err := s.loadSession(ctx, input.SessionID)
+	if err != nil {
+		return UpdateActionDetailsResult{}, err
+	}
+
+	gameSession, err = gameSession.UpdateActionDetails(s.now(), input.ActionID, input.Details)
+	if err != nil {
+		return UpdateActionDetailsResult{}, err
+	}
+
+	if err := s.repository.Save(ctx, gameSession); err != nil {
+		return UpdateActionDetailsResult{}, err
+	}
+
+	return UpdateActionDetailsResult{Session: gameSession}, nil
+}
+
+func (s *Service) DeleteAction(ctx context.Context, input DeleteActionInput) (DeleteActionResult, error) {
+	gameSession, err := s.loadSession(ctx, input.SessionID)
+	if err != nil {
+		return DeleteActionResult{}, err
+	}
+
+	gameSession, err = gameSession.DeleteAction(s.now(), input.ActionID)
+	if err != nil {
+		return DeleteActionResult{}, err
+	}
+
+	if err := s.repository.Save(ctx, gameSession); err != nil {
+		return DeleteActionResult{}, err
+	}
+
+	return DeleteActionResult{Session: gameSession}, nil
+}
+
+func (s *Service) ClearSessionHistory(ctx context.Context, sessionID string) (ClearSessionHistoryResult, error) {
+	gameSession, err := s.loadSession(ctx, sessionID)
+	if err != nil {
+		return ClearSessionHistoryResult{}, err
+	}
+
+	gameSession = gameSession.ClearActionLog(s.now())
+	if err := s.repository.Save(ctx, gameSession); err != nil {
+		return ClearSessionHistoryResult{}, err
+	}
+
+	return ClearSessionHistoryResult{}, nil
+}
+
+func (s *Service) DeleteSession(ctx context.Context, sessionID string) (DeleteSessionResult, error) {
+	if _, err := s.loadSession(ctx, sessionID); err != nil {
+		return DeleteSessionResult{}, err
+	}
+
+	if err := s.repository.Delete(ctx, sessionID); err != nil {
+		return DeleteSessionResult{}, err
+	}
+
+	return DeleteSessionResult{}, nil
 }
 
 func newSessionID() (string, error) {

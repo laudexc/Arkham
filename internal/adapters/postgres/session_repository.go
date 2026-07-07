@@ -167,6 +167,23 @@ ORDER BY updated_at DESC
 	return sessions, nil
 }
 
+func (r *SessionRepository) Delete(ctx context.Context, sessionID string) error {
+	const query = `
+DELETE FROM game_sessions
+WHERE id = $1
+`
+
+	tag, err := r.pool.Exec(ctx, query, sessionID)
+	if err != nil {
+		return fmt.Errorf("delete session %s: %w", sessionID, err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ports.ErrSessionNotFound
+	}
+
+	return nil
+}
+
 func (r *SessionRepository) ensureSchema(ctx context.Context) error {
 	entries, err := fs.Glob(migrationFiles, "migrations/*.sql")
 	if err != nil {
@@ -266,6 +283,7 @@ func (session legacyGameSession) toCurrent() game.GameSession {
 
 	return game.GameSession{
 		ID:     session.ID,
+		Name:   strings.TrimSpace(session.Scenario.Title) + " table",
 		Status: session.Status,
 		AncientOne: game.AncientOneState{
 			ID:   session.Scenario.ID,

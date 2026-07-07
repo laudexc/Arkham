@@ -62,3 +62,15 @@ func (r *SessionRepository) List(_ context.Context) ([]game.GameSession, error) 
 
 	return sessions, nil
 }
+
+func (r *SessionRepository) Delete(_ context.Context, sessionID string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if _, ok := r.sessions[sessionID]; !ok {
+		return ports.ErrSessionNotFound
+	}
+
+	delete(r.sessions, sessionID)
+	return nil
+}

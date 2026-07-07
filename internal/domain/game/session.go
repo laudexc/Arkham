@@ -10,9 +10,10 @@ import (
 const setupPendingLocationID = "setup-pending"
 
 var (
-	ErrSessionAlreadyStarted = errors.New("session already started")
-	ErrSessionNotStarted     = errors.New("session has not started yet")
-	ErrInvestigatorNotFound  = errors.New("investigator not found")
+	ErrSessionAlreadyStarted = errors.New("сессия уже начата")
+	ErrSessionNotStarted     = errors.New("сессия еще не начата")
+	ErrInvestigatorNotFound  = errors.New("сыщик не найден")
+	ErrActionNotFound        = errors.New("запись не найдена")
 )
 
 type SessionStatus string
@@ -45,6 +46,7 @@ type SessionActionType string
 const (
 	ActionSessionCreated     SessionActionType = "session_created"
 	ActionSessionStarted     SessionActionType = "session_started"
+	ActionSessionRenamed     SessionActionType = "session_renamed"
 	ActionPhaseAdvanced      SessionActionType = "phase_advanced"
 	ActionInvestigatorMoved  SessionActionType = "investigator_moved"
 	ActionInvestigatorAdjust SessionActionType = "investigator_adjusted"
@@ -55,6 +57,8 @@ const (
 type InvestigatorState struct {
 	ID                   string `json:"id"`
 	Name                 string `json:"name"`
+	Role                 string `json:"role,omitempty"`
+	Passive              string `json:"passive,omitempty"`
 	MaxStamina           int    `json:"max_stamina"`
 	Stamina              int    `json:"stamina"`
 	MaxSanity            int    `json:"max_sanity"`
@@ -94,8 +98,28 @@ type InvestigatorAdjustment struct {
 	Note                string
 }
 
+type InvestigatorProfile struct {
+	InvestigatorID     string
+	Name               string
+	Role               string
+	Passive            string
+	HomeLocationID     string
+	MaxStamina         int
+	Stamina            int
+	MaxSanity          int
+	Sanity             int
+	Dollars            int
+	ClueTokens         int
+	FocusPoints        int
+	MovementPoints     int
+	LocationID         string
+	Delayed            bool
+	LostInTimeAndSpace bool
+}
+
 type GameSession struct {
 	ID            string              `json:"id"`
+	Name          string              `json:"name"`
 	Status        SessionStatus       `json:"status"`
 	AncientOne    AncientOneState     `json:"ancient_one"`
 	Turn          TurnState           `json:"turn"`
@@ -108,6 +132,7 @@ type GameSession struct {
 
 type NewGameSessionInput struct {
 	ID                string
+	Name              string
 	AncientOneID      string
 	AncientOneName    string
 	InvestigatorNames []string
@@ -117,22 +142,24 @@ type NewGameSessionInput struct {
 func NewGameSession(input NewGameSessionInput) (GameSession, error) {
 	sessionID := strings.TrimSpace(input.ID)
 	if sessionID == "" {
-		return GameSession{}, errors.New("session id is required")
+		return GameSession{}, errors.New("нужен идентификатор сессии")
 	}
 
 	ancientOneID := strings.TrimSpace(input.AncientOneID)
 	if ancientOneID == "" {
-		return GameSession{}, errors.New("ancient one id is required")
+		return GameSession{}, errors.New("нужен идентификатор Древнего")
 	}
 
 	ancientOneName := strings.TrimSpace(input.AncientOneName)
 	if ancientOneName == "" {
-		return GameSession{}, errors.New("ancient one name is required")
+		return GameSession{}, errors.New("нужно имя Древнего")
 	}
+
+	sessionName := sanitizeSessionName(input.Name, ancientOneName)
 
 	names := sanitizeNames(input.InvestigatorNames)
 	if len(names) < 1 || len(names) > 8 {
-		return GameSession{}, fmt.Errorf("investigator count must be between 1 and 8, got %d", len(names))
+		return GameSession{}, fmt.Errorf("число сыщиков должно быть от 1 до 8, сейчас %d", len(names))
 	}
 
 	startedAt := input.Now.UTC()
@@ -148,6 +175,7 @@ func NewGameSession(input NewGameSessionInput) (GameSession, error) {
 
 	session := GameSession{
 		ID:     sessionID,
+		Name:   sessionName,
 		Status: SessionStatusSetup,
 		AncientOne: AncientOneState{
 			ID:   ancientOneID,
@@ -166,8 +194,9 @@ func NewGameSession(input NewGameSessionInput) (GameSession, error) {
 		CreatedAt:     startedAt,
 		UpdatedAt:     startedAt,
 	}
-	session.appendAction(startedAt, ActionSessionCreated, "Session created", fmt.Sprintf("Ancient One: %s", ancientOneName), nil, map[string]string{
+	session.appendAction(startedAt, ActionSessionCreated, "Сессия создана", fmt.Sprintf("Древний: %s", ancientOneName), nil, map[string]string{
 		"ancient_one_id": ancientOneID,
+		"session_name":   sessionName,
 	})
 
 	return session, nil
@@ -191,13 +220,28 @@ func (s GameSession) Start(now time.Time) (GameSession, error) {
 	case SessionStatusInProgress:
 		return GameSession{}, ErrSessionAlreadyStarted
 	default:
-		return GameSession{}, fmt.Errorf("cannot start session from status %q", s.Status)
+		return GameSession{}, fmt.Errorf("нельзя начать сессию со статусом %q", s.Status)
 	}
 
 	s.Status = SessionStatusInProgress
 	s.Turn.StartedAt = now.UTC()
 	s.UpdatedAt = now.UTC()
-	s.appendAction(now, ActionSessionStarted, "Session started", "", nil, nil)
+	s.appendAction(now, ActionSessionStarted, "Сессия начата", "", nil, nil)
+	return s, nil
+}
+
+func (s GameSession) Rename(now time.Time, name string) (GameSession, error) {
+	name = sanitizeSessionName(name, s.AncientOne.Name)
+	if name == s.Name {
+		return s, nil
+	}
+
+	previous := s.Name
+	s.Name = name
+	s.UpdatedAt = now.UTC()
+	s.appendAction(now, ActionSessionRenamed, "Сессия переименована", name, nil, map[string]string{
+		"previous_name": previous,
+	})
 	return s, nil
 }
 
@@ -207,7 +251,7 @@ func (s GameSession) AdvancePhase(now time.Time) (GameSession, error) {
 			return GameSession{}, ErrSessionNotStarted
 		}
 
-		return GameSession{}, fmt.Errorf("cannot advance phase from status %q", s.Status)
+		return GameSession{}, fmt.Errorf("нельзя перейти к следующей фазе из статуса %q", s.Status)
 	}
 
 	nextPhase, rolledRound, err := s.Turn.CurrentPhase.Next()
@@ -222,7 +266,7 @@ func (s GameSession) AdvancePhase(now time.Time) (GameSession, error) {
 	}
 
 	s.UpdatedAt = now.UTC()
-	s.appendAction(now, ActionPhaseAdvanced, "Phase advanced", "", nil, map[string]string{
+	s.appendAction(now, ActionPhaseAdvanced, "Фаза переключена", "", nil, map[string]string{
 		"phase": string(s.Turn.CurrentPhase),
 		"round": fmt.Sprintf("%d", s.Turn.Round),
 	})
@@ -232,7 +276,7 @@ func (s GameSession) AdvancePhase(now time.Time) (GameSession, error) {
 func (s GameSession) MoveInvestigator(now time.Time, investigatorID, locationID, note string) (GameSession, error) {
 	locationID = strings.TrimSpace(locationID)
 	if locationID == "" {
-		return GameSession{}, errors.New("location id is required")
+		return GameSession{}, errors.New("нужен идентификатор локации")
 	}
 
 	investigator, err := s.investigatorByID(strings.TrimSpace(investigatorID))
@@ -242,7 +286,7 @@ func (s GameSession) MoveInvestigator(now time.Time, investigatorID, locationID,
 
 	investigator.LocationID = locationID
 	s.UpdatedAt = now.UTC()
-	s.appendAction(now, ActionInvestigatorMoved, "Investigator moved", strings.TrimSpace(note), investigator, map[string]string{
+	s.appendAction(now, ActionInvestigatorMoved, "Сыщик перемещен", strings.TrimSpace(note), investigator, map[string]string{
 		"location_id": locationID,
 	})
 	return s, nil
@@ -261,7 +305,7 @@ func (s GameSession) AdjustInvestigator(now time.Time, input InvestigatorAdjustm
 	investigator.FocusPoints = applyFloorDelta(investigator.FocusPoints, input.FocusPointsDelta)
 	investigator.MovementPoints = applyFloorDelta(investigator.MovementPoints, input.MovementPointsDelta)
 	s.UpdatedAt = now.UTC()
-	s.appendAction(now, ActionInvestigatorAdjust, "Investigator adjusted", strings.TrimSpace(input.Note), investigator, map[string]string{
+	s.appendAction(now, ActionInvestigatorAdjust, "Параметры сыщика изменены", strings.TrimSpace(input.Note), investigator, map[string]string{
 		"stamina_delta":         fmt.Sprintf("%d", input.StaminaDelta),
 		"sanity_delta":          fmt.Sprintf("%d", input.SanityDelta),
 		"dollars_delta":         fmt.Sprintf("%d", input.DollarsDelta),
@@ -275,12 +319,12 @@ func (s GameSession) AdjustInvestigator(now time.Time, input InvestigatorAdjustm
 func (s GameSession) RecordCardDraw(now time.Time, investigatorID, deck, cardName, note string) (GameSession, error) {
 	deck = strings.TrimSpace(deck)
 	if deck == "" {
-		return GameSession{}, errors.New("deck is required")
+		return GameSession{}, errors.New("нужно указать колоду")
 	}
 
 	cardName = strings.TrimSpace(cardName)
 	if cardName == "" {
-		return GameSession{}, errors.New("card name is required")
+		return GameSession{}, errors.New("нужно указать название карты")
 	}
 
 	var investigator *InvestigatorState
@@ -293,7 +337,7 @@ func (s GameSession) RecordCardDraw(now time.Time, investigatorID, deck, cardNam
 	}
 
 	s.UpdatedAt = now.UTC()
-	s.appendAction(now, ActionCardDrawn, "Card drawn", strings.TrimSpace(note), investigator, map[string]string{
+	s.appendAction(now, ActionCardDrawn, "Карта записана", strings.TrimSpace(note), investigator, map[string]string{
 		"deck":      deck,
 		"card_name": cardName,
 	})
@@ -303,7 +347,7 @@ func (s GameSession) RecordCardDraw(now time.Time, investigatorID, deck, cardNam
 func (s GameSession) AddNote(now time.Time, investigatorID, text string) (GameSession, error) {
 	text = strings.TrimSpace(text)
 	if text == "" {
-		return GameSession{}, errors.New("note text is required")
+		return GameSession{}, errors.New("нужен текст заметки")
 	}
 
 	var investigator *InvestigatorState
@@ -316,8 +360,89 @@ func (s GameSession) AddNote(now time.Time, investigatorID, text string) (GameSe
 	}
 
 	s.UpdatedAt = now.UTC()
-	s.appendAction(now, ActionNoteAdded, "Note added", text, investigator, nil)
+	s.appendAction(now, ActionNoteAdded, "Заметка добавлена", text, investigator, nil)
 	return s, nil
+}
+
+func (s GameSession) UpdateInvestigatorProfile(now time.Time, profile InvestigatorProfile) (GameSession, error) {
+	investigator, err := s.investigatorByID(strings.TrimSpace(profile.InvestigatorID))
+	if err != nil {
+		return GameSession{}, err
+	}
+
+	name := strings.TrimSpace(profile.Name)
+	if name != "" {
+		investigator.Name = name
+	}
+
+	investigator.Role = strings.TrimSpace(profile.Role)
+	investigator.Passive = strings.TrimSpace(profile.Passive)
+	investigator.HomeLocationID = strings.TrimSpace(profile.HomeLocationID)
+
+	maxStamina := applyFloorValue(profile.MaxStamina)
+	maxSanity := applyFloorValue(profile.MaxSanity)
+
+	investigator.MaxStamina = maxStamina
+	investigator.Stamina = clampResource(profile.Stamina, maxStamina)
+	investigator.MaxSanity = maxSanity
+	investigator.Sanity = clampResource(profile.Sanity, maxSanity)
+	investigator.Dollars = applyFloorValue(profile.Dollars)
+	investigator.ClueTokens = applyFloorValue(profile.ClueTokens)
+	investigator.FocusPoints = applyFloorValue(profile.FocusPoints)
+	investigator.MovementPoints = applyFloorValue(profile.MovementPoints)
+
+	locationID := strings.TrimSpace(profile.LocationID)
+	if locationID == "" {
+		locationID = setupPendingLocationID
+	}
+	investigator.LocationID = locationID
+	investigator.Delayed = profile.Delayed
+	investigator.LostInTimeAndSpace = profile.LostInTimeAndSpace
+	investigator.SetupProfileResolved = profileResolved(*investigator)
+
+	s.UpdatedAt = now.UTC()
+	return s, nil
+}
+
+func (s GameSession) UpdateActionDetails(now time.Time, actionID, details string) (GameSession, error) {
+	action, err := s.actionByID(strings.TrimSpace(actionID))
+	if err != nil {
+		return GameSession{}, err
+	}
+
+	details = strings.TrimSpace(details)
+	if action.Type == ActionNoteAdded && details == "" {
+		return GameSession{}, errors.New("нужен текст заметки")
+	}
+
+	action.Details = details
+	s.UpdatedAt = now.UTC()
+	return s, nil
+}
+
+func (s GameSession) DeleteAction(now time.Time, actionID string) (GameSession, error) {
+	actionID = strings.TrimSpace(actionID)
+	if actionID == "" {
+		return GameSession{}, errors.New("нужен идентификатор записи")
+	}
+
+	for index := range s.ActionLog {
+		if s.ActionLog[index].ID != actionID {
+			continue
+		}
+
+		s.ActionLog = append(s.ActionLog[:index], s.ActionLog[index+1:]...)
+		s.UpdatedAt = now.UTC()
+		return s, nil
+	}
+
+	return GameSession{}, fmt.Errorf("%w: %s", ErrActionNotFound, actionID)
+}
+
+func (s GameSession) ClearActionLog(now time.Time) GameSession {
+	s.ActionLog = []SessionAction{}
+	s.UpdatedAt = now.UTC()
+	return s
 }
 
 func (s *GameSession) appendAction(now time.Time, actionType SessionActionType, summary, details string, investigator *InvestigatorState, metadata map[string]string) {
@@ -350,6 +475,16 @@ func (s *GameSession) investigatorByID(investigatorID string) (*InvestigatorStat
 	return nil, fmt.Errorf("%w: %s", ErrInvestigatorNotFound, investigatorID)
 }
 
+func (s *GameSession) actionByID(actionID string) (*SessionAction, error) {
+	for index := range s.ActionLog {
+		if s.ActionLog[index].ID == actionID {
+			return &s.ActionLog[index], nil
+		}
+	}
+
+	return nil, fmt.Errorf("%w: %s", ErrActionNotFound, actionID)
+}
+
 func applyFloorDelta(current, delta int) int {
 	next := current + delta
 	if next < 0 {
@@ -366,4 +501,38 @@ func applyBoundedDelta(current, delta, max int) int {
 	}
 
 	return next
+}
+
+func applyFloorValue(value int) int {
+	if value < 0 {
+		return 0
+	}
+
+	return value
+}
+
+func clampResource(current, max int) int {
+	current = applyFloorValue(current)
+	if max > 0 && current > max {
+		return max
+	}
+
+	return current
+}
+
+func sanitizeSessionName(name, ancientOneName string) string {
+	name = strings.TrimSpace(name)
+	if name != "" {
+		return name
+	}
+
+	return fmt.Sprintf("Стол: %s", ancientOneName)
+}
+
+func profileResolved(investigator InvestigatorState) bool {
+	return strings.TrimSpace(investigator.HomeLocationID) != "" &&
+		strings.TrimSpace(investigator.LocationID) != "" &&
+		investigator.LocationID != setupPendingLocationID &&
+		investigator.MaxStamina > 0 &&
+		investigator.MaxSanity > 0
 }

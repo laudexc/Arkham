@@ -3,6 +3,7 @@ package filesystem
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -18,6 +19,8 @@ type SessionRepository struct {
 	mu  sync.RWMutex
 	dir string
 }
+
+var errInvalidSessionID = errors.New("invalid session id")
 
 func NewSessionRepository(dir string) (*SessionRepository, error) {
 	dir = strings.TrimSpace(dir)
@@ -36,12 +39,17 @@ func (r *SessionRepository) Save(_ context.Context, session game.GameSession) er
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	payload, err := json.MarshalIndent(session, "", "  ")
+	sessionID, err := normalizeSessionID(session.ID)
 	if err != nil {
-		return fmt.Errorf("marshal session %s: %w", session.ID, err)
+		return err
 	}
 
-	target := r.pathFor(session.ID)
+	payload, err := json.MarshalIndent(session, "", "  ")
+	if err != nil {
+		return fmt.Errorf("marshal session %s: %w", sessionID, err)
+	}
+
+	target := r.pathFor(sessionID)
 	temp := target + ".tmp"
 	if err := os.WriteFile(temp, payload, 0o644); err != nil {
 		return fmt.Errorf("write temp session file %s: %w", temp, err)
@@ -58,18 +66,26 @@ func (r *SessionRepository) Get(_ context.Context, sessionID string) (game.GameS
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
-	payload, err := os.ReadFile(r.pathFor(sessionID))
+	normalizedID, err := normalizeSessionID(sessionID)
+	if err != nil {
+		return game.GameSession{}, err
+	}
+
+	payload, err := os.ReadFile(r.pathFor(normalizedID))
 	if err != nil {
 		if os.IsNotExist(err) {
 			return game.GameSession{}, ports.ErrSessionNotFound
 		}
 
-		return game.GameSession{}, fmt.Errorf("read session %s: %w", sessionID, err)
+		return game.GameSession{}, fmt.Errorf("read session %s: %w", normalizedID, err)
 	}
 
 	var session game.GameSession
 	if err := json.Unmarshal(payload, &session); err != nil {
-		return game.GameSession{}, fmt.Errorf("decode session %s: %w", sessionID, err)
+		return game.GameSession{}, fmt.Errorf("decode session %s: %w", normalizedID, err)
+	}
+	if session.ActionLog == nil {
+		session.ActionLog = []game.SessionAction{}
 	}
 
 	return session, nil
@@ -99,6 +115,9 @@ func (r *SessionRepository) List(_ context.Context) ([]game.GameSession, error) 
 		if err := json.Unmarshal(payload, &session); err != nil {
 			return nil, fmt.Errorf("decode session file %s: %w", entry.Name(), err)
 		}
+		if session.ActionLog == nil {
+			session.ActionLog = []game.SessionAction{}
+		}
 
 		sessions = append(sessions, session)
 	}
@@ -117,6 +136,41 @@ func (r *SessionRepository) List(_ context.Context) ([]game.GameSession, error) 
 	return sessions, nil
 }
 
+func (r *SessionRepository) Delete(_ context.Context, sessionID string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	normalizedID, err := normalizeSessionID(sessionID)
+	if err != nil {
+		return err
+	}
+
+	target := r.pathFor(normalizedID)
+	if err := os.Remove(target); err != nil {
+		if os.IsNotExist(err) {
+			return ports.ErrSessionNotFound
+		}
+
+		return fmt.Errorf("delete session %s: %w", normalizedID, err)
+	}
+
+	return nil
+}
+
 func (r *SessionRepository) pathFor(sessionID string) string {
 	return filepath.Join(r.dir, sessionID+".json")
+}
+
+func normalizeSessionID(sessionID string) (string, error) {
+	sessionID = strings.TrimSpace(sessionID)
+	switch {
+	case sessionID == "":
+		return "", errInvalidSessionID
+	case strings.Contains(sessionID, ".."):
+		return "", fmt.Errorf("%w: %s", errInvalidSessionID, sessionID)
+	case strings.ContainsAny(sessionID, `/\`):
+		return "", fmt.Errorf("%w: %s", errInvalidSessionID, sessionID)
+	default:
+		return sessionID, nil
+	}
 }

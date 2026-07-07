@@ -44,7 +44,7 @@ func TestCreateSessionRejectsTooManyInvestigators(t *testing.T) {
 		InvestigatorNames: []string{"A", "B", "C", "D", "E", "F", "G", "H", "I"},
 	})
 	require.Error(t, err)
-	require.ErrorContains(t, err, "between 1 and 8")
+	require.ErrorContains(t, err, "число сыщиков должно быть от 1 до 8")
 }
 
 func TestListSessionsReturnsNewestFirst(t *testing.T) {
@@ -217,4 +217,104 @@ func TestMoveAdjustDrawAndNotePersistInSession(t *testing.T) {
 	require.Equal(t, game.ActionNoteAdded, noted.Session.ActionLog[0].Type)
 	require.Equal(t, "Gate opened in the woods", noted.Session.ActionLog[0].Details)
 	require.Len(t, noted.Session.ActionLog, 5)
+}
+
+func TestRenameUpdateProfileAndManageHistory(t *testing.T) {
+	repo := memory.NewSessionRepository()
+	service := NewService(repo)
+
+	baseTime := time.Date(2026, time.July, 7, 10, 0, 0, 0, time.UTC)
+	service.now = func() time.Time { return baseTime }
+	service.newID = func() (string, error) { return "session-1", nil }
+
+	created, err := service.CreateSession(context.Background(), CreateSessionInput{
+		Name:              "Weekend table",
+		InvestigatorNames: []string{"Amanda Sharpe"},
+	})
+	require.NoError(t, err)
+
+	service.now = func() time.Time { return baseTime.Add(time.Minute) }
+	renamed, err := service.RenameSession(context.Background(), RenameSessionInput{
+		SessionID: created.Session.ID,
+		Name:      "League night",
+	})
+	require.NoError(t, err)
+	require.Equal(t, "League night", renamed.Session.Name)
+
+	investigatorID := renamed.Session.Investigators[0].ID
+	service.now = func() time.Time { return baseTime.Add(2 * time.Minute) }
+	updated, err := service.UpdateInvestigatorProfile(context.Background(), UpdateInvestigatorProfileInput{
+		SessionID:          renamed.Session.ID,
+		InvestigatorID:     investigatorID,
+		Name:               "Amanda Sharpe",
+		Role:               "Student",
+		Passive:            "Draw one extra card when resolving a clue-heavy effect.",
+		HomeLocationID:     "administration-building",
+		MaxStamina:         5,
+		Stamina:            5,
+		MaxSanity:          7,
+		Sanity:             7,
+		Dollars:            4,
+		ClueTokens:         2,
+		FocusPoints:        3,
+		MovementPoints:     4,
+		LocationID:         "administration-building",
+		Delayed:            false,
+		LostInTimeAndSpace: false,
+	})
+	require.NoError(t, err)
+	require.True(t, updated.Session.Investigators[0].SetupProfileResolved)
+	require.Equal(t, "Student", updated.Session.Investigators[0].Role)
+
+	service.now = func() time.Time { return baseTime.Add(3 * time.Minute) }
+	noted, err := service.AddNote(context.Background(), AddNoteInput{
+		SessionID: renamed.Session.ID,
+		Text:      "Clue placed at the graveyard",
+	})
+	require.NoError(t, err)
+	require.Len(t, noted.Session.ActionLog, 3)
+
+	actionID := noted.Session.ActionLog[0].ID
+	service.now = func() time.Time { return baseTime.Add(4 * time.Minute) }
+	edited, err := service.UpdateActionDetails(context.Background(), UpdateActionDetailsInput{
+		SessionID: renamed.Session.ID,
+		ActionID:  actionID,
+		Details:   "Clue placed at the graveyard before movement",
+	})
+	require.NoError(t, err)
+	require.Equal(t, "Clue placed at the graveyard before movement", edited.Session.ActionLog[0].Details)
+
+	service.now = func() time.Time { return baseTime.Add(5 * time.Minute) }
+	deleted, err := service.DeleteAction(context.Background(), DeleteActionInput{
+		SessionID: renamed.Session.ID,
+		ActionID:  actionID,
+	})
+	require.NoError(t, err)
+	require.Len(t, deleted.Session.ActionLog, 2)
+
+	service.now = func() time.Time { return baseTime.Add(6 * time.Minute) }
+	_, err = service.ClearSessionHistory(context.Background(), renamed.Session.ID)
+	require.NoError(t, err)
+
+	reloaded, err := service.GetSession(context.Background(), renamed.Session.ID)
+	require.NoError(t, err)
+	require.Empty(t, reloaded.Session.ActionLog)
+}
+
+func TestDeleteSessionRemovesItFromRepository(t *testing.T) {
+	repo := memory.NewSessionRepository()
+	service := NewService(repo)
+	service.now = func() time.Time { return time.Date(2026, time.July, 7, 10, 0, 0, 0, time.UTC) }
+	service.newID = func() (string, error) { return "session-1", nil }
+
+	created, err := service.CreateSession(context.Background(), CreateSessionInput{
+		InvestigatorNames: []string{"Amanda Sharpe"},
+	})
+	require.NoError(t, err)
+
+	_, err = service.DeleteSession(context.Background(), created.Session.ID)
+	require.NoError(t, err)
+
+	_, err = service.GetSession(context.Background(), created.Session.ID)
+	require.ErrorIs(t, err, ErrSessionNotFound)
 }
