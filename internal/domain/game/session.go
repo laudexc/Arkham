@@ -38,7 +38,18 @@ type TurnState struct {
 }
 
 type BoardState struct {
-	TerrorLevel int `json:"terror_level"`
+	TerrorLevel int          `json:"terror_level"`
+	Enemies     []EnemyState `json:"enemies"`
+}
+
+type EnemyState struct {
+	ID                    string `json:"id"`
+	Name                  string `json:"name"`
+	LocationID            string `json:"location_id,omitempty"`
+	EngagedInvestigatorID string `json:"engaged_investigator_id,omitempty"`
+	Exhausted             bool   `json:"exhausted"`
+	Damage                int    `json:"damage"`
+	Doom                  int    `json:"doom"`
 }
 
 type SessionActionType string
@@ -197,6 +208,7 @@ func NewGameSession(input NewGameSessionInput) (GameSession, error) {
 		},
 		Board: BoardState{
 			TerrorLevel: 0,
+			Enemies:     []EnemyState{},
 		},
 		Investigators: investigators,
 		CreatedAt:     startedAt,

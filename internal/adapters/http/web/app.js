@@ -3,6 +3,12 @@ const state = {
   selectedSessionId: null,
   session: null,
   activeTab: "overview",
+  autoRefreshTimer: null,
+  autoRefreshInFlight: false,
+  autoRefreshIntervalMs: 5000,
+  sessionRequestToken: 0,
+  boardStateFormSyncedSnapshot: null,
+  boardStateFormSessionId: null,
 };
 
 const elements = {
@@ -22,6 +28,7 @@ const elements = {
   playSummary: document.getElementById("play-summary"),
   actionLog: document.getElementById("action-log"),
   toast: document.getElementById("toast"),
+  autoRefreshStatus: document.getElementById("auto-refresh-status"),
   startSession: document.getElementById("start-session"),
   advancePhase: document.getElementById("advance-phase"),
   createSessionForm: document.getElementById("create-session-form"),
@@ -39,31 +46,41 @@ const elements = {
   actionForm: document.getElementById("action-form"),
 };
 
-document.addEventListener("DOMContentLoaded", () => {
+document.addEventListener("DOMContentLoaded", async () => {
   applyHash();
   wireEvents();
-  loadSessions(parsedHash().sessionId);
+  setAutoRefreshStatus("syncing");
+  await loadSessions(parsedHash().sessionId);
+  scheduleAutoRefresh();
 });
 
 window.addEventListener("hashchange", async () => {
   const previousSessionId = state.selectedSessionId;
   applyHash();
   if (state.selectedSessionId && state.selectedSessionId !== previousSessionId) {
+    setAutoRefreshStatus("syncing");
     await refreshSelectedSession();
+    scheduleAutoRefresh();
     return;
   }
 
   renderTabs();
+  scheduleAutoRefresh();
 });
 
 function wireEvents() {
-  elements.refreshSessions.addEventListener("click", () => loadSessions(state.selectedSessionId));
+  elements.refreshSessions.addEventListener("click", async () => {
+    setAutoRefreshStatus("syncing");
+    await loadSessions(state.selectedSessionId);
+  });
   elements.sessionList.addEventListener("click", handleSessionListClick);
   elements.investigatorCards.addEventListener("click", handleInvestigatorCardClick);
   elements.actionLog.addEventListener("click", handleActionLogClick);
   elements.actionPreview.addEventListener("click", handleActionLogClick);
   elements.tabs.addEventListener("click", handleTabClick);
   elements.sessionMenu.addEventListener("click", handleSessionMenuClick);
+  document.addEventListener("visibilitychange", handleVisibilityChange);
+  window.addEventListener("beforeunload", stopAutoRefresh);
 
   document.querySelectorAll("[data-close-modal]").forEach((button) => {
     button.addEventListener("click", () => closeModal(button.getAttribute("data-close-modal")));
@@ -176,6 +193,8 @@ function wireEvents() {
       }),
     });
 
+    state.boardStateFormSyncedSnapshot = boardStateSnapshotFromSession(state.session);
+    state.boardStateFormSessionId = state.session.id;
     toast("Состояние стола сохранено");
     renderSession();
     await loadSessions(state.selectedSessionId);
@@ -255,8 +274,9 @@ async function submitSessionAction(form, url, payload) {
   await loadSessions(state.selectedSessionId);
 }
 
-async function loadSessions(preferredSessionId) {
-  const payload = await api("/api/v1/sessions");
+async function loadSessions(preferredSessionId, options = {}) {
+  const { refreshSelection = true, suppressErrorToast = false } = options;
+  const payload = await api("/api/v1/sessions", { suppressErrorToast });
   const sessions = Array.isArray(payload?.sessions) ? payload.sessions : [];
   state.sessions = sessions;
 
@@ -273,30 +293,43 @@ async function loadSessions(preferredSessionId) {
   syncHash();
   renderSessionList();
 
-  if (state.selectedSessionId) {
-    await refreshSelectedSession();
+  if (refreshSelection && state.selectedSessionId) {
+    await refreshSelectedSession({ suppressErrorToast });
   } else {
-    renderEmptyState();
+    if (!state.selectedSessionId) {
+      renderEmptyState();
+    }
+    updateAutoRefreshIdleState();
   }
 }
 
-async function refreshSelectedSession() {
+async function refreshSelectedSession(options = {}) {
+  const { suppressErrorToast = false } = options;
   if (!state.selectedSessionId) {
     renderEmptyState();
     return;
   }
 
+  const requestToken = ++state.sessionRequestToken;
   try {
-    state.session = await api(`/api/v1/sessions/${state.selectedSessionId}`);
+    const session = await api(`/api/v1/sessions/${state.selectedSessionId}`, { suppressErrorToast });
+    if (requestToken !== state.sessionRequestToken) {
+      return;
+    }
+    state.session = session;
   } catch (error) {
+    if (requestToken !== state.sessionRequestToken) {
+      return;
+    }
     state.selectedSessionId = null;
     state.session = null;
-    await loadSessions(null);
+    await loadSessions(null, { suppressErrorToast });
     return;
   }
 
   renderSession();
   renderSessionList();
+  setAutoRefreshStatus("live");
 }
 
 function renderSessionList() {
@@ -548,14 +581,26 @@ function populateInvestigatorSelects(investigators) {
 
 function populateBoardStateForm(session) {
   const firstPlayerSelect = elements.boardStateForm.elements.namedItem("firstPlayerInvestigatorId");
+  const nextSnapshot = boardStateSnapshotFromSession(session);
+  const currentSelection = firstPlayerSelect.value;
   firstPlayerSelect.innerHTML = session.investigators
     .map((investigator) => `<option value="${escapeHtml(investigator.id)}">${escapeHtml(investigator.name)}</option>`)
     .join("");
 
-  firstPlayerSelect.value = session.turn.first_player_investigator_id || session.investigators[0]?.id || "";
-  elements.boardStateForm.elements.namedItem("doom").value = String(session.ancient_one.doom ?? 0);
-  elements.boardStateForm.elements.namedItem("terrorLevel").value = String(session.board.terror_level ?? 0);
-  elements.boardStateForm.elements.namedItem("awakened").checked = Boolean(session.ancient_one.awakened);
+  if ([...firstPlayerSelect.options].some((option) => option.value === currentSelection)) {
+    firstPlayerSelect.value = currentSelection;
+  }
+
+  if (boardStateFormIsDirty() && !boardStateSnapshotsEqual(boardStateSnapshotFromForm(), nextSnapshot)) {
+    return;
+  }
+
+  firstPlayerSelect.value = nextSnapshot.firstPlayerInvestigatorId;
+  elements.boardStateForm.elements.namedItem("doom").value = nextSnapshot.doom;
+  elements.boardStateForm.elements.namedItem("terrorLevel").value = nextSnapshot.terrorLevel;
+  elements.boardStateForm.elements.namedItem("awakened").checked = nextSnapshot.awakened;
+  state.boardStateFormSyncedSnapshot = nextSnapshot;
+  state.boardStateFormSessionId = session.id;
 }
 
 function setSelectDefaults() {
@@ -564,10 +609,113 @@ function setSelectDefaults() {
   });
 }
 
+function boardStateSnapshotFromSession(session) {
+  return {
+    firstPlayerInvestigatorId: session.turn.first_player_investigator_id || session.investigators[0]?.id || "",
+    doom: String(session.ancient_one.doom ?? 0),
+    terrorLevel: String(session.board.terror_level ?? 0),
+    awakened: Boolean(session.ancient_one.awakened),
+  };
+}
+
+function boardStateSnapshotFromForm() {
+  return {
+    firstPlayerInvestigatorId: valueOf(elements.boardStateForm, "firstPlayerInvestigatorId"),
+    doom: valueOf(elements.boardStateForm, "doom"),
+    terrorLevel: valueOf(elements.boardStateForm, "terrorLevel"),
+    awakened: checkedOf(elements.boardStateForm, "awakened"),
+  };
+}
+
+function boardStateSnapshotsEqual(left, right) {
+  if (!left || !right) {
+    return false;
+  }
+
+  return left.firstPlayerInvestigatorId === right.firstPlayerInvestigatorId
+    && left.doom === right.doom
+    && left.terrorLevel === right.terrorLevel
+    && left.awakened === right.awakened;
+}
+
+function boardStateFormIsDirty() {
+  if (!state.boardStateFormSyncedSnapshot || state.boardStateFormSessionId !== state.selectedSessionId) {
+    return false;
+  }
+
+  return !boardStateSnapshotsEqual(boardStateSnapshotFromForm(), state.boardStateFormSyncedSnapshot);
+}
+
 function renderEmptyState() {
   elements.sessionView.classList.add("hidden");
   elements.emptyState.classList.remove("hidden");
   state.session = null;
+  state.boardStateFormSyncedSnapshot = null;
+  state.boardStateFormSessionId = null;
+  updateAutoRefreshIdleState();
+}
+
+function scheduleAutoRefresh(delay = state.autoRefreshIntervalMs) {
+  stopAutoRefresh();
+  if (document.hidden) {
+    updateAutoRefreshIdleState();
+    return;
+  }
+
+  state.autoRefreshTimer = window.setTimeout(() => {
+    void performAutoRefresh();
+  }, delay);
+}
+
+function stopAutoRefresh() {
+  if (state.autoRefreshTimer) {
+    window.clearTimeout(state.autoRefreshTimer);
+    state.autoRefreshTimer = null;
+  }
+}
+
+async function performAutoRefresh() {
+  if (document.hidden) {
+    updateAutoRefreshIdleState();
+    scheduleAutoRefresh();
+    return;
+  }
+
+  if (state.autoRefreshInFlight) {
+    scheduleAutoRefresh();
+    return;
+  }
+
+  state.autoRefreshInFlight = true;
+  setAutoRefreshStatus("syncing");
+
+  try {
+    await loadSessions(state.selectedSessionId, {
+      refreshSelection: false,
+      suppressErrorToast: true,
+    });
+    if (state.selectedSessionId) {
+      await refreshSelectedSession({ suppressErrorToast: true });
+    } else {
+      updateAutoRefreshIdleState();
+    }
+  } catch (error) {
+    console.error("Auto refresh failed", error);
+    setAutoRefreshStatus("error");
+  } finally {
+    state.autoRefreshInFlight = false;
+    scheduleAutoRefresh();
+  }
+}
+
+function handleVisibilityChange() {
+  if (document.hidden) {
+    stopAutoRefresh();
+    updateAutoRefreshIdleState();
+    return;
+  }
+
+  void performAutoRefresh();
 }
 
 function handleTabClick(event) {
@@ -586,7 +734,9 @@ async function handleSessionListClick(event) {
   if (selectButton) {
     state.selectedSessionId = selectButton.getAttribute("data-select-session");
     syncHash();
+    setAutoRefreshStatus("syncing");
     await refreshSelectedSession();
+    scheduleAutoRefresh();
     return;
   }
 
@@ -923,17 +1073,20 @@ function formatDelta(label, value) {
 }
 
 async function api(url, init = {}) {
+  const { suppressErrorToast = false, ...requestInit } = init;
   const response = await fetch(url, {
     headers: {
       "Content-Type": "application/json",
-      ...(init.headers || {}),
+      ...(requestInit.headers || {}),
     },
-    ...init,
+    ...requestInit,
   });
 
   if (!response.ok) {
     const payload = await response.json().catch(() => ({ error: response.statusText }));
-    toast(payload.error || "Ошибка запроса", true);
+    if (!suppressErrorToast) {
+      toast(payload.error || "Ошибка запроса", true);
+    }
     throw new Error(payload.error || "Ошибка запроса");
   }
 
@@ -1055,4 +1208,31 @@ function toast(message, isError = false) {
   toastTimer = window.setTimeout(() => {
     elements.toast.classList.add("hidden");
   }, 2600);
+}
+
+function setAutoRefreshStatus(mode) {
+  if (!elements.autoRefreshStatus) {
+    return;
+  }
+
+  elements.autoRefreshStatus.classList.remove("live", "syncing", "error");
+  const labels = {
+    idle: state.selectedSessionId ? "Ожидание обновления..." : "Выберите сессию",
+    syncing: "Синхронизация...",
+    live: `Синхронизировано ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`,
+    error: "Ошибка синхронизации",
+  };
+
+  if (mode !== "idle") {
+    elements.autoRefreshStatus.classList.add(mode);
+  }
+  elements.autoRefreshStatus.textContent = labels[mode] || labels.idle;
+}
+
+function updateAutoRefreshIdleState() {
+  if (state.autoRefreshInFlight) {
+    return;
+  }
+
+  setAutoRefreshStatus("idle");
 }

@@ -211,6 +211,12 @@ func decodeSession(payload []byte) (game.GameSession, error) {
 	}
 
 	if strings.TrimSpace(session.AncientOne.ID) != "" {
+		if session.ActionLog == nil {
+			session.ActionLog = []game.SessionAction{}
+		}
+		if session.Board.Enemies == nil {
+			session.Board.Enemies = []game.EnemyState{}
+		}
 		return session, nil
 	}
 
@@ -227,6 +233,7 @@ type legacyGameSession struct {
 	Status        game.SessionStatus        `json:"status"`
 	Scenario      legacyScenarioState       `json:"scenario"`
 	Investigators []legacyInvestigatorState `json:"investigators"`
+	Enemies       []legacyEnemyState        `json:"enemies"`
 	CreatedAt     time.Time                 `json:"created_at"`
 	UpdatedAt     time.Time                 `json:"updated_at"`
 }
@@ -248,6 +255,16 @@ type legacyInvestigatorState struct {
 	Horror     int    `json:"horror"`
 	Resources  int    `json:"resources"`
 	LocationID string `json:"location_id"`
+}
+
+type legacyEnemyState struct {
+	ID                    string `json:"id"`
+	Name                  string `json:"name"`
+	LocationID            string `json:"location_id"`
+	EngagedInvestigatorID string `json:"engaged_investigator_id"`
+	Exhausted             bool   `json:"exhausted"`
+	Damage                int    `json:"damage"`
+	Doom                  int    `json:"doom"`
 }
 
 func (session legacyGameSession) toCurrent() game.GameSession {
@@ -295,11 +312,35 @@ func (session legacyGameSession) toCurrent() game.GameSession {
 			FirstPlayerInvestigatorID: firstPlayerInvestigatorID,
 			StartedAt:                 session.Scenario.StartedAt,
 		},
-		Board:         game.BoardState{},
+		Board: game.BoardState{
+			Enemies: convertLegacyEnemies(session.Enemies),
+		},
 		Investigators: investigators,
+		ActionLog:     []game.SessionAction{},
 		CreatedAt:     session.CreatedAt,
 		UpdatedAt:     session.UpdatedAt,
 	}
+}
+
+func convertLegacyEnemies(enemies []legacyEnemyState) []game.EnemyState {
+	if len(enemies) == 0 {
+		return []game.EnemyState{}
+	}
+
+	result := make([]game.EnemyState, 0, len(enemies))
+	for _, enemy := range enemies {
+		result = append(result, game.EnemyState{
+			ID:                    enemy.ID,
+			Name:                  enemy.Name,
+			LocationID:            enemy.LocationID,
+			EngagedInvestigatorID: enemy.EngagedInvestigatorID,
+			Exhausted:             enemy.Exhausted,
+			Damage:                enemy.Damage,
+			Doom:                  enemy.Doom,
+		})
+	}
+
+	return result
 }
 
 func normalizeLegacyPhase(phase game.Phase) game.Phase {
