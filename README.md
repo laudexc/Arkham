@@ -4,7 +4,7 @@
 
 ## Запуск в браузере
 
-Откройте терминал в папке проекта и выберите один из способов.
+Откройте терминал в папке проекта и выберите один из способов. Команды запуска одинаковы для PowerShell и CMD на Windows, а также для Bash и Zsh на Linux и macOS.
 
 ### Через Docker Compose — с сохранением партий
 
@@ -13,8 +13,6 @@
 ```sh
 docker compose up --build
 ```
-
-Откройте [localhost:8081](http://localhost:8081) и заполните **Новую сессию**. Для первой партии введите любое название, ID Древнего `base/azathoth` и сыщика `Amanda Sharpe`. Нажмите **Создать стол**.
 
 Docker Compose сам запустит PostgreSQL. Порты `8081` и `5432` должны быть свободны.
 
@@ -28,18 +26,48 @@ Docker Compose сам запустит PostgreSQL. Порты `8081` и `5432` �
 go run ./cmd/arkham-server
 ```
 
-Откройте [localhost:8081](http://localhost:8081). По умолчанию партии хранятся в памяти до остановки сервера (**Ctrl+C**).
+По умолчанию партии хранятся в памяти до остановки сервера (**Ctrl+C**).
+
+## Первая партия
+
+После запуска любым способом откройте [localhost:8081](http://localhost:8081). В разделе **Новая сессия** введите название партии, ID Древнего `base/azathoth` и имя сыщика `Amanda Sharpe`. Нажмите **Создать стол**.
+
+## HTTP API
+
+Выполняйте запросы в отдельном терминале, пока сервер запущен. В Bash и Zsh используйте `curl`, в PowerShell и CMD — `curl.exe` с теми же аргументами.
+
+```sh
+curl -f http://localhost:8081/healthz
+curl -f http://localhost:8081/api/v1/sessions
+```
+
+Первая команда проверяет доступность сервера, вторая выводит список партий.
+
+Чтобы создать партию через API, сохраните этот JSON в файл `session.json` в текущей папке:
+
+```json
+{
+  "name": "Demo game",
+  "ancient_one_id": "base/azathoth",
+  "investigator_names": ["Amanda Sharpe"]
+}
+```
+
+```sh
+curl -f -H "Content-Type: application/json" --data-binary "@session.json" http://localhost:8081/api/v1/sessions
+```
+
+Скопируйте ID партии из ответа и подставьте его вместо `SESSION_ID`. Команды ниже показывают состояние партии, начинают её и переводят в следующую фазу.
+
+```sh
+curl -f http://localhost:8081/api/v1/sessions/SESSION_ID
+curl -f -X POST http://localhost:8081/api/v1/sessions/SESSION_ID/start
+curl -f -X POST http://localhost:8081/api/v1/sessions/SESSION_ID/advance
+```
 
 ## Консоль и тесты
 
-Список команд консольной версии:
-
 ```sh
 go run ./cmd/arkham-cli help
-```
-
-Запуск тестов:
-
-```sh
 go test ./...
 ```
